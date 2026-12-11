@@ -119,7 +119,9 @@ function getInitialDetails(value: unknown, profile: EmployerProfile): Registrati
     industryOptions.includes(industry as (typeof industryOptions)[number]),
   );
   const otherIndustry = asText(saved.other_industry) ||
-    savedIndustries.find((industry) => !knownIndustries.includes(industry)) ||
+    savedIndustries.find((industry) =>
+      industry !== "Others" && !knownIndustries.includes(industry),
+    ) ||
     "";
   const certification = asRecord(saved.certification);
   const savedEstablishmentType = asText(saved.establishment_type);
@@ -145,7 +147,10 @@ function getInitialDetails(value: unknown, profile: EmployerProfile): Registrati
     non_mabini_residents: saved.non_mabini_residents == null ? "" : String(saved.non_mabini_residents),
     total_employees: saved.total_employees == null ? "" : String(saved.total_employees),
     other_industry: otherIndustry,
-    industries: otherIndustry ? [...knownIndustries, "Others"] : knownIndustries,
+    industries:
+      otherIndustry || savedIndustries.includes("Others")
+        ? [...knownIndustries, "Others"]
+        : knownIndustries,
     hr_manager_name: asText(saved.hr_manager_name) || profile.contact_person || "",
     hr_manager_position: asText(saved.hr_manager_position),
     hr_manager_contact: asText(saved.hr_manager_contact) || profile.contact_no || "",
@@ -249,10 +254,12 @@ export default function EmployerRegistrationProfileModule({
       ...form,
       establishment_type:
         form.establishment_type === "Other"
-          ? form.other_establishment_type.trim()
+          ? form.other_establishment_type.trim() || "Other"
           : form.establishment_type,
       industries: form.industries.map((industry) =>
-        industry === "Others" ? form.other_industry.trim() : industry,
+        industry === "Others"
+          ? form.other_industry.trim() || "Others"
+          : industry,
       ),
       certification: {
         ...asRecord(savedDetails.certification),
@@ -272,6 +279,17 @@ export default function EmployerRegistrationProfileModule({
   );
   const registrationComplete =
     completedRegistrationSteps === registrationChecklist.length;
+  const isMissingField = (key: keyof RegistrationDetails) => {
+    if (!isEditing) return false;
+    if (key === "industries") return form.industries.length === 0;
+    return !String(form[key] ?? "").trim();
+  };
+  const getInputClass = (key: keyof RegistrationDetails) =>
+    `${inputClass} ${
+      isMissingField(key)
+        ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-100"
+        : ""
+    }`;
 
   const openRegistrationSection = (sectionId: string) => {
     setSectionToFocus(sectionId);
@@ -318,36 +336,25 @@ export default function EmployerRegistrationProfileModule({
     setError("");
     setSuccess("");
 
+    const headcountsProvided = [
+      form.mabini_residents,
+      form.non_mabini_residents,
+      form.total_employees,
+    ].every((value) => value.trim() !== "");
     const mabiniResidents = Number(form.mabini_residents);
     const nonMabiniResidents = Number(form.non_mabini_residents);
     const totalEmployees = Number(form.total_employees);
-    if (mabiniResidents + nonMabiniResidents !== totalEmployees) {
+    if (
+      headcountsProvided &&
+      mabiniResidents + nonMabiniResidents !== totalEmployees
+    ) {
       setError("Total employees must equal Mabini residents plus non-Mabini residents.");
-      return;
-    }
-    if (!form.establishment_status || !form.establishment_type || !form.workforce) {
-      setError("Complete the establishment status, type, and workforce fields.");
-      return;
-    }
-    if (form.industries.length === 0) {
-      setError("Select at least one industry.");
-      return;
-    }
-    if (form.industries.includes("Others") && !form.other_industry.trim()) {
-      setError("Specify the other industry.");
-      return;
-    }
-    if (!consentAccepted) {
-      setError("Accept the certification and data privacy declaration to continue.");
-      return;
-    }
-    if (!form.authorized_representative_signature.trim()) {
-      setError("Draw or upload the authorized representative's e-signature.");
       return;
     }
 
     const savedAt = new Date().toISOString();
     const oldDetails = asRecord(registrationDetails);
+    const oldCertification = asRecord(oldDetails.certification);
     const details: Record<string, unknown> = {
       ...oldDetails,
       acronym: form.acronym.trim(),
@@ -355,19 +362,23 @@ export default function EmployerRegistrationProfileModule({
       tin: form.tin.trim(),
       establishment_type:
         form.establishment_type === "Other"
-          ? form.other_establishment_type.trim()
+          ? form.other_establishment_type.trim() || "Other"
           : form.establishment_type,
       other_establishment_type:
         form.establishment_type === "Other"
           ? form.other_establishment_type.trim()
           : "",
       workforce: form.workforce,
-      mabini_residents: mabiniResidents,
-      non_mabini_residents: nonMabiniResidents,
-      total_employees: totalEmployees,
+      mabini_residents: form.mabini_residents.trim() ? mabiniResidents : "",
+      non_mabini_residents: form.non_mabini_residents.trim()
+        ? nonMabiniResidents
+        : "",
+      total_employees: form.total_employees.trim() ? totalEmployees : "",
       other_industry: form.other_industry.trim(),
       industries: form.industries.map((industry) =>
-        industry === "Others" ? form.other_industry.trim() : industry,
+        industry === "Others"
+          ? form.other_industry.trim() || "Others"
+          : industry,
       ),
       hr_manager_name: form.hr_manager_name.trim(),
       hr_manager_position: form.hr_manager_position.trim(),
@@ -384,14 +395,16 @@ export default function EmployerRegistrationProfileModule({
       email: form.email.trim().toLowerCase(),
       remarks: form.remarks.trim(),
       certification: {
-        ...asRecord(oldDetails.certification),
+        ...oldCertification,
         declaration:
           "I hereby certify that the above information provided is true and correct to the best of my knowledge and I allow the Mabini PESO to include and use the Company profile in the PESO Employment Information System (PEIS). The information herein shall be treated as confidential in Compliance with the Data Privacy Act of 2012.",
-        consent_accepted: true,
-        consent_accepted_at: savedAt,
+        consent_accepted: consentAccepted,
+        consent_accepted_at: consentAccepted
+          ? oldCertification.consent_accepted_at || savedAt
+          : null,
         authorized_representative_signature:
           form.authorized_representative_signature.trim(),
-        certification_date: savedAt,
+        certification_date: consentAccepted ? savedAt : null,
       },
     };
 
@@ -538,6 +551,7 @@ export default function EmployerRegistrationProfileModule({
       </div>
       <form
         id="employer-screening-details-form"
+        noValidate
         onSubmit={(event) => void handleSubmit(event)}
         className="space-y-6"
       >
@@ -592,7 +606,7 @@ export default function EmployerRegistrationProfileModule({
           <h3 className="font-bold text-slate-900">Establishment Information</h3>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className={labelClass}>Acronym{required}
-              <input name="acronym" value={form.acronym} onChange={update} required className={inputClass} />
+              <input name="acronym" value={form.acronym} onChange={update} className={getInputClass("acronym")} />
             </label>
             <label className={labelClass}>Status{required}
               <FilterDropdown
@@ -607,11 +621,11 @@ export default function EmployerRegistrationProfileModule({
                   })),
                 ]}
                 disabled={!isEditing || saving}
-                className={inputClass}
+                className={getInputClass("establishment_status")}
               />
             </label>
             <label className={labelClass}>Company TIN{required}
-              <input name="tin" value={form.tin} onChange={update} required maxLength={30} className={inputClass} />
+              <input name="tin" value={form.tin} onChange={update} maxLength={30} className={getInputClass("tin")} />
             </label>
             <label className={labelClass}>Establishment Type{required}
               <FilterDropdown
@@ -626,12 +640,12 @@ export default function EmployerRegistrationProfileModule({
                   })),
                 ]}
                 disabled={!isEditing || saving}
-                className={inputClass}
+                className={getInputClass("establishment_type")}
               />
             </label>
             {form.establishment_type === "Other" && (
               <label className={labelClass}>Specify establishment type{required}
-                <input name="other_establishment_type" value={form.other_establishment_type} onChange={update} required className={inputClass} />
+                <input name="other_establishment_type" value={form.other_establishment_type} onChange={update} className={getInputClass("other_establishment_type")} />
               </label>
             )}
             <label className={labelClass}>Workforce{required}
@@ -647,7 +661,7 @@ export default function EmployerRegistrationProfileModule({
                   })),
                 ]}
                 disabled={!isEditing || saving}
-                className={inputClass}
+                className={getInputClass("workforce")}
               />
             </label>
           </div>
@@ -660,18 +674,18 @@ export default function EmployerRegistrationProfileModule({
           <h3 className="font-bold text-slate-900">Employment Information</h3>
           <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <label className={labelClass}>Mabini Residents{required}
-              <input type="number" min="0" name="mabini_residents" value={form.mabini_residents} onChange={update} required className={inputClass} />
+              <input type="number" min="0" name="mabini_residents" value={form.mabini_residents} onChange={update} className={getInputClass("mabini_residents")} />
             </label>
             <label className={labelClass}>Non-Mabini Residents{required}
-              <input type="number" min="0" name="non_mabini_residents" value={form.non_mabini_residents} onChange={update} required className={inputClass} />
+              <input type="number" min="0" name="non_mabini_residents" value={form.non_mabini_residents} onChange={update} className={getInputClass("non_mabini_residents")} />
             </label>
             <label className={labelClass}>Total Employees{required}
-              <input type="number" min="0" name="total_employees" value={form.total_employees} onChange={update} required className={inputClass} />
+              <input type="number" min="0" name="total_employees" value={form.total_employees} onChange={update} className={getInputClass("total_employees")} />
             </label>
           </div>
           <fieldset className="mt-5">
             <legend className={`${labelClass} mb-2`}>Industry (select all that apply){required}</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className={`grid gap-2 rounded-lg sm:grid-cols-2 ${isMissingField("industries") ? "border border-red-300 bg-red-50 p-2" : ""}`}>
               {industryOptions.map((industry) => (
                 <label key={industry} className="flex items-start gap-2 rounded-lg border border-slate-100 p-2.5 text-sm text-slate-700">
                   <input type="checkbox" checked={form.industries.includes(industry)} onChange={() => toggleIndustry(industry)} className="mt-0.5 h-4 w-4 accent-[#0759AE]" />
@@ -682,7 +696,7 @@ export default function EmployerRegistrationProfileModule({
           </fieldset>
           {form.industries.includes("Others") && (
             <label className={`${labelClass} mt-4`}>Specify other industry{required}
-              <input name="other_industry" value={form.other_industry} onChange={update} required className={inputClass} />
+              <input name="other_industry" value={form.other_industry} onChange={update} className={getInputClass("other_industry")} />
             </label>
           )}
         </section>
@@ -695,46 +709,46 @@ export default function EmployerRegistrationProfileModule({
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <h4 className="font-semibold text-[#123B70] sm:col-span-2">HR / Recruitment / Operations Manager</h4>
             <label className={labelClass}>Name{required}
-              <input name="hr_manager_name" value={form.hr_manager_name} onChange={update} required className={inputClass} />
+              <input name="hr_manager_name" value={form.hr_manager_name} onChange={update} className={getInputClass("hr_manager_name")} />
             </label>
             <label className={labelClass}>Position{required}
-              <input name="hr_manager_position" value={form.hr_manager_position} onChange={update} required className={inputClass} />
+              <input name="hr_manager_position" value={form.hr_manager_position} onChange={update} className={getInputClass("hr_manager_position")} />
             </label>
             <label className={labelClass}>Contact No.{required}
-              <input type="tel" name="hr_manager_contact" value={form.hr_manager_contact} onChange={update} required className={inputClass} />
+              <input type="tel" name="hr_manager_contact" value={form.hr_manager_contact} onChange={update} className={getInputClass("hr_manager_contact")} />
             </label>
             <h4 className="mt-2 font-semibold text-[#123B70] sm:col-span-2">HR / Recruitment Staff</h4>
             <label className={labelClass}>Name{required}
-              <input name="hr_staff_name" value={form.hr_staff_name} onChange={update} required className={inputClass} />
+              <input name="hr_staff_name" value={form.hr_staff_name} onChange={update} className={getInputClass("hr_staff_name")} />
             </label>
             <label className={labelClass}>Position{required}
-              <input name="hr_staff_position" value={form.hr_staff_position} onChange={update} required className={inputClass} />
+              <input name="hr_staff_position" value={form.hr_staff_position} onChange={update} className={getInputClass("hr_staff_position")} />
             </label>
             <h4 className="mt-2 font-semibold text-[#123B70] sm:col-span-2">Office Address</h4>
             <label className={labelClass}>House No. / Bldg. / Street{required}
-              <input name="address_house_street" value={form.address_house_street} onChange={update} required className={inputClass} />
+              <input name="address_house_street" value={form.address_house_street} onChange={update} className={getInputClass("address_house_street")} />
             </label>
             <label className={labelClass}>Barangay{required}
-              <input name="address_barangay" value={form.address_barangay} onChange={update} required className={inputClass} />
+              <input name="address_barangay" value={form.address_barangay} onChange={update} className={getInputClass("address_barangay")} />
             </label>
             <label className={labelClass}>City / Municipality{required}
-              <input name="address_city" value={form.address_city} onChange={update} required className={inputClass} />
+              <input name="address_city" value={form.address_city} onChange={update} className={getInputClass("address_city")} />
             </label>
             <h4 className="mt-2 font-semibold text-[#123B70] sm:col-span-2">Other Contact Information</h4>
             <label className={labelClass}>Telephone No.{required}
-              <input type="tel" name="telephone" value={form.telephone} onChange={update} required className={inputClass} />
+              <input type="tel" name="telephone" value={form.telephone} onChange={update} className={getInputClass("telephone")} />
             </label>
             <label className={labelClass}>Mobile No.{required}
-              <input type="tel" name="mobile" value={form.mobile} onChange={update} required className={inputClass} />
+              <input type="tel" name="mobile" value={form.mobile} onChange={update} className={getInputClass("mobile")} />
             </label>
             <label className={labelClass}>Facebook Page{required}
-              <input type="url" name="facebook_page" value={form.facebook_page} onChange={update} required placeholder="https://facebook.com/..." className={inputClass} />
+              <input type="url" name="facebook_page" value={form.facebook_page} onChange={update} placeholder="https://facebook.com/..." className={getInputClass("facebook_page")} />
             </label>
             <label className={labelClass}>Email Address{required}
-              <input type="email" name="email" value={form.email} onChange={update} required className={inputClass} />
+              <input type="email" name="email" value={form.email} onChange={update} className={getInputClass("email")} />
             </label>
             <label className={`${labelClass} sm:col-span-2`}>Company Website{required}
-              <input type="url" name="website" value={form.website} onChange={update} required placeholder="https://example.com" className={inputClass} />
+              <input type="url" name="website" value={form.website} onChange={update} placeholder="https://example.com" className={getInputClass("website")} />
             </label>
             <label className={`${labelClass} sm:col-span-2`}>Remarks <span className="font-normal text-slate-500">(optional)</span>
               <AutoResizeTextarea name="remarks" value={form.remarks} onChange={update} rows={3} maxLength={2000} className={inputClass} />
@@ -750,7 +764,7 @@ export default function EmployerRegistrationProfileModule({
           <p className="mt-3 text-sm leading-6 text-slate-600">
             I hereby certify that the above information provided is true and correct to the best of my knowledge and I allow the Mabini PESO to include and use the Company profile in the PESO Employment Information System (PEIS). The information herein shall be treated as confidential in Compliance with the Data Privacy Act of 2012.
           </p>
-          <div className={`${labelClass} mt-4`}>
+          <div className={`${labelClass} mt-4 ${isMissingField("authorized_representative_signature") ? "rounded-xl border border-red-300 bg-red-50 p-3" : ""}`}>
             Authorized Representative's Electronic Signature{required}
             {isEditing &&
               form.authorized_representative_signature &&
@@ -780,8 +794,8 @@ export default function EmployerRegistrationProfileModule({
               </p>
             )}
           </div>
-          <label className="mt-4 flex items-start gap-2.5 text-sm leading-6 text-slate-700">
-            <input type="checkbox" checked={consentAccepted} onChange={(event) => setConsentAccepted(event.target.checked)} required className="mt-1 h-4 w-4 accent-[#0759AE]" />
+          <label className={`mt-4 flex items-start gap-2.5 rounded-lg text-sm leading-6 text-slate-700 ${isEditing && !consentAccepted ? "border border-red-300 bg-red-50 p-3" : ""}`}>
+            <input type="checkbox" checked={consentAccepted} onChange={(event) => setConsentAccepted(event.target.checked)} className={`mt-1 h-4 w-4 ${!isEditing || consentAccepted ? "accent-[#0759AE]" : "accent-red-600"}`} />
             <span>I certify that the information is true and correct and consent to the declaration above.{required}</span>
           </label>
         </section>
