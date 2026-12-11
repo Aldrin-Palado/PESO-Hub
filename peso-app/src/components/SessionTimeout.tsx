@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../services/supabase";
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const STORAGE_KEY_PREFIX = "peso:last-activity:";
 const STORAGE_WRITE_INTERVAL_MS = 15 * 1000;
 const ACCOUNT_STATUS_CHECK_INTERVAL_MS = 15 * 1000;
